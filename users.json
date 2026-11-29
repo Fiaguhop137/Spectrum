@@ -72,7 +72,7 @@
         "name": "plu",
         "pronouns": "they/them",
         "color": "FF88CC",
-        "offenses": "790",
+        "offenses": "681",
         "roles": [
             "infrared",
             "ultraviolet"
@@ -305,5 +305,14 @@
         "color": "000000",
         "offenses": "0",
         "roles": []
+    },
+    "1576424873046179911": {
+        "name": "Sudo",
+        "pronouns": "bro",
+        "color": "010101",
+        "offenses": "0",
+        "roles": [
+            "ultraviolet"
+        ]
     }
 }
