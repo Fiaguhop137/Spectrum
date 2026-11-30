@@ -69,10 +69,10 @@
         ]
     },
     "1512533966001930254": {
-        "name": "unknown",
-        "pronouns": "try ~set or ~help",
-        "color": "000000",
-        "offenses": "657",
+        "name": "plu",
+        "pronouns": "they/them",
+        "color": "FF88CC",
+        "offenses": "561",
         "roles": [
             "infrared",
             "ultraviolet"
@@ -193,15 +193,15 @@
     "1534678880118378629": {
         "name": "Plubot",
         "pronouns": "neo",
-        "color": "FF88CC",
-        "offenses": "7990",
+        "color": "FF99DD",
+        "offenses": "7985",
         "roles": [
             "infrared",
             "ultraviolet"
         ]
     },
     "1341471629007654985": {
-        "name": "Elle/Ellis",
+        "name": "•°☆Elle/Ellis☆°•",
         "pronouns": "Any/All",
         "color": "4A0404",
         "offenses": "0",
@@ -310,6 +310,15 @@
         "name": "Sudo",
         "pronouns": "bro",
         "color": "010101",
+        "offenses": "0",
+        "roles": [
+            "ultraviolet"
+        ]
+    },
+    "949040580267241513": {
+        "name": "Skylie",
+        "pronouns": "She/Her",
+        "color": "F6ADC6",
         "offenses": "0",
         "roles": [
             "ultraviolet"
