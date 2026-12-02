@@ -69,10 +69,10 @@
         ]
     },
     "1512533966001930254": {
-        "name": "plu",
-        "pronouns": "they/them",
+        "name": "unknown",
+        "pronouns": "try ~set or ~help",
         "color": "FF88CC",
-        "offenses": "487",
+        "offenses": "479",
         "roles": [
             "infrared",
             "ultraviolet"
