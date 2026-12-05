@@ -323,5 +323,21 @@
         "roles": [
             "ultraviolet"
         ]
+    },
+    "466378653216014359": {
+        "name": "unknown",
+        "pronouns": "try ~set or ~help",
+        "color": "000000",
+        "offenses": "0",
+        "roles": [
+            "ultraviolet"
+        ]
+    },
+    "1578901162370007120": {
+        "name": "unknown",
+        "pronouns": "try ~set or ~help",
+        "color": "000000",
+        "offenses": "0",
+        "roles": []
     }
 }
