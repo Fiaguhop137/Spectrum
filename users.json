@@ -73,7 +73,7 @@
         "name": "Plu(tonium)",
         "pronouns": "what",
         "color": "FF88CC",
-        "offenses": "49",
+        "offenses": "0",
         "roles": [
             "infrared",
             "ultraviolet"
@@ -195,7 +195,7 @@
         "name": "Plubot",
         "pronouns": "neo",
         "color": "FF99DD",
-        "offenses": "7985",
+        "offenses": "7979",
         "roles": [
             "infrared",
             "ultraviolet"
