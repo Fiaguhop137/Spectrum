@@ -70,9 +70,9 @@
         ]
     },
     "1512533966001930254": {
-        "name": "Plu",
+        "name": "plu",
         "pronouns": "she/they",
-        "color": "FFAABB",
+        "color": "FF88CC",
         "offenses": "0",
         "roles": [
             "infrared",
@@ -172,9 +172,9 @@
         "roles": []
     },
     "917105554906824785": {
-        "name": "unknown",
-        "pronouns": "try ~set or ~help",
-        "color": "000000",
+        "name": "Keshav",
+        "pronouns": "he/him",
+        "color": "FF4500",
         "offenses": "0",
         "roles": [
             "ultraviolet"
