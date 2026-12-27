@@ -8,6 +8,22 @@ load_dotenv()
 CHAT_LOG_FILE="chat.log"
 USERS_FILE="users.json"
 ROLES_FILE="roles.json"
+REPO_URL="https://github.com/Fiaguhop137/Spectrum"
+BASE_DIR=os.path.dirname(os.path.abspath(__file__))
+APPROVED_PRONOUNS=[
+    "he/him",
+    "she/her",
+    "they/them",
+    "he/they",
+    "she/they",
+    "they/he",
+    "they/she",
+    "it/its",
+    "any",
+    "ask",
+    "none",
+    "neo",
+]
 open(CHAT_LOG_FILE,"a").close()
 TOKEN=os.getenv("DISCORD_TOKEN")
 intents=discord.Intents.default()
@@ -39,12 +55,14 @@ banned_words=[
     "cracka",
     "nilla",
 ]
-with open(__file__, "r", encoding="utf-8") as self:
-    prismprompt="You are a helpful assistant named Prism. Your job is to help users with their questions for the Spectrum discord server. Keep in mind that you should keep your responses concise and helpful. No other bots are installed in this server, and only the following information is relavant. Do not provide any information that is not in the following context. Here is how prism works: "+self.read()
-with open(USERS_FILE,"r",encoding="utf-8") as file:
-    prismprompt+=file.read()
-with open(ROLES_FILE,"r",encoding="utf-8") as file:
-    prismprompt+=file.read()
+with open(__file__,"r",encoding="utf-8") as self:
+    prismprompt="You are a helpful assistant named Prism. Your job is to help users with their questions for the Spectrum discord server. Keep in mind that you should keep your responses concise and helpful. No other bots are installed in this server, and only the following information is relevant. Do not provide any information that is not in the following context.\n\nHere is how prism works:\n"+self.read()
+for data_file in (USERS_FILE,ROLES_FILE):
+    try:
+        with open(data_file,"r",encoding="utf-8") as file:
+            prismprompt+=f"\n\n{data_file}:\n"+file.read()
+    except FileNotFoundError:
+        pass
 banned_words=re.compile(r"\b(?:"+"|".join(map(re.escape,banned_words))+r")\b",re.IGNORECASE,)
 alternating_spam_pattern=re.compile(r"^(?P<first>.+)\n(?P<second>.+)\n(?P=first)\n(?P=second)\n(?P=first)$",re.DOTALL)
 def load_users():
@@ -247,12 +265,24 @@ async def run_cmd(cmd:str,args:list,message:discord.Message):
     cmd=cmd.strip().lower()[1:]
     if cmd=="help":
         if args and args[0]in["--more","-m"]:
-            userprompt=' '.join(args[1:]) if len(args)>1 else []
+            userprompt=' '.join(args[1:]) if len(args)>1 else ""
             if userprompt:
                 response=await echo("Loading...",message.channel)
-                response_data=await ollama.generate(model='dolphin-mistral',prompt=prismprompt+f"This question was asked by {message.author.display_name}"+userprompt)
-                await response.edit(content=response_data['response'])
-            await echo("To use this help command, simply type \"~help -m\" followed by your question.",message.channel)
+                try:
+                    response_data=await ollama.generate(
+                        model='dolphin-mistral',
+                        prompt=f"{prismprompt}\n\nThis question was asked by {message.author.display_name}: {userprompt}"
+                    )
+                    reply=(response_data.response if hasattr(response_data,"response") else response_data.get("response","")).strip()
+                    if not reply:
+                        reply="I couldn't generate a response. Please try again."
+                    await response.edit(content=reply[:2000])
+                    for i in range(2000,len(reply),2000):
+                        await echo(reply[i:i+2000],message.channel)
+                except Exception as e:
+                    await response.edit(content=f"Sorry, I couldn't reach Ollama right now ({e}).")
+            else:
+                await echo("To use this help command, simply type \"~help -m\" followed by your question.",message.channel)
         else:
             await echo(
                 '```markdown\n'
@@ -262,6 +292,8 @@ async def run_cmd(cmd:str,args:list,message:discord.Message):
                 ' ~ping                                  - Get the bot\'s latency\n'
                 ' ~echo <message>                        - Echos the message back\n'
                 ' ~set <name|pronouns|color> <value>     - Set your name, pronouns, or color\n'
+               f' ~sset <user> <name|pronouns|color> <v> - Set another member\'s info ({mod_role_name} only)\n'
+                ' ~source [repo|license|<file.json>]     - Show repo link, LICENSE, or JSON files\n'
                 ' ~flag <code>                           - Generate a flag based on the provided hex color code\n'
                 ' ~flush                                 - Immediately send the entire log buffer\n'
                f' ~reboot                                - Reboot the bot ({dev_role_name} only)\n'
@@ -302,11 +334,104 @@ async def run_cmd(cmd:str,args:list,message:discord.Message):
             if role is not None:await role.edit(color=discord.Colour(color))
             await echo(f"I set your color to {value.upper()}!",message.channel)
             return
+        if key=="pronouns":
+            normalized=value.strip().lower()
+            if normalized not in APPROVED_PRONOUNS:
+                approved_list=", ".join(APPROVED_PRONOUNS)
+                await echo(f"Sorry, `{value}` isn't on the preapproved pronouns list ({approved_list}). I've notified the {mod_role_name} team so a moderator can review and set it for you.",message.channel)
+                mod_channel=prism.get_channel(mod_channel_id)
+                if mod_channel is not None:
+                    mod_role=discord.utils.get(message.guild.roles,name=mod_role_name)
+                    mod_ping=mod_role.mention if mod_role is not None else f"@{mod_role_name}"
+                    await echo(f"{mod_ping} {message.author.mention} ({message.author.id}) requested unapproved pronouns: `{value}`. Use `~sset {message.author.id} pronouns {value}` to set them manually.",mod_channel)
+                return
+            value=normalized
         users[str(message.author.id)][key]=value
         save_users(users)
         await sync_roles(message.guild)
         await update_nickname(message.author)
         await echo(f"I set your {key} to {value}!",message.channel)
+    elif cmd=="sset":
+        if not has_role(message.author,mod_role_name):
+            return await echo(f"You need the {mod_role_name} role to use this command.",message.channel)
+        if len(args)<3:
+            await echo("Usage: ~sset <user> <name|pronouns|color> <value>",message.channel)
+            return
+        member=resolve_member(message.guild,args[0])
+        if member is None:
+            return await echo("Member not found.",message.channel)
+        key=args[1].lower()
+        value=" ".join(args[2:])
+        if key not in ["name","pronouns","color"]:
+            await echo("Usage: ~sset <user> <name|pronouns|color> <value>",message.channel)
+            return
+        target_id=str(member.id)
+        if target_id not in users:
+            users[target_id]={"name":"unknown","pronouns":"try ~set or ~help","color":"000000","offenses":"0","roles":[]}
+        if key=="color":
+            try:color=int(value,16)
+            except ValueError:
+                await echo("Color must be a valid 6 digit hexadecimal value, e.g. FFAA00.",message.channel)
+                return
+            if color<0x000000 or color>0xFFFFFF or len(value)!=6:
+                await echo("Color must be a valid 6 digit hexadecimal value, e.g. FFAA00.",message.channel)
+                return
+            users[target_id][key]=value.upper()
+            save_users(users)
+            role=discord.utils.get(message.guild.roles,name=target_id)
+            if role is not None:await role.edit(color=discord.Colour(color))
+            await echo(f"I set {member.mention}'s color to {value.upper()}!",message.channel)
+            return
+        users[target_id][key]=value
+        save_users(users)
+        await sync_roles(message.guild)
+        await update_nickname(member)
+        await echo(f"I set {member.mention}'s {key} to {value}!",message.channel)
+    elif cmd=="source":
+        json_files=sorted(f for f in os.listdir(BASE_DIR) if f.endswith(".json") and os.path.isfile(os.path.join(BASE_DIR,f)))
+        if not args:
+            files_list=", ".join(f"`{f}`" for f in json_files) if json_files else "none"
+            await echo(
+                f"**Source repository:** {REPO_URL}\n"
+                f"**License:** `LICENSE` (`~source license`)\n"
+                f"**JSON files:** {files_list}\n"
+                f"Use `~source repo`, `~source license`, or `~source <file.json>` to view them.",
+                message.channel
+            )
+            return
+        target=args[0].lower()
+        if target in ("repo","url","github"):
+            await echo(REPO_URL,message.channel)
+            return
+        if target=="license":
+            license_path=os.path.join(BASE_DIR,"LICENSE")
+            try:
+                with open(license_path,"r",encoding="utf-8") as file:
+                    content=file.read()
+            except FileNotFoundError:
+                await echo("LICENSE file not found.",message.channel)
+                return
+            if len(content)<=1990:
+                await echo(f"```\n{content}\n```",message.channel)
+            else:
+                await message.channel.send("LICENSE is over 2000 characters, sending as a file:",file=discord.File(license_path,filename="LICENSE"))
+            return
+        matched=None
+        for f in json_files:
+            if target==f.lower() or f"{target}.json"==f.lower():
+                matched=f
+                break
+        if matched is None:
+            files_list=", ".join(f"`{f}`" for f in json_files) if json_files else "none"
+            await echo(f"Unknown source target `{args[0]}`. Try `repo`, `license`, or one of: {files_list}",message.channel)
+            return
+        json_path=os.path.join(BASE_DIR,matched)
+        with open(json_path,"r",encoding="utf-8") as file:
+            content=file.read()
+        if len(content)<=1985:
+            await echo(f"```json\n{content}\n```",message.channel)
+        else:
+            await message.channel.send(f"`{matched}` is over 2000 characters, sending as a file:",file=discord.File(json_path,filename=matched))
     elif cmd=="flag":
         if not args:
             await echo("Usage: ~flag <hex color code>",message.channel)
