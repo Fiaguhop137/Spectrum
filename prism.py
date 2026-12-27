@@ -1,5 +1,6 @@
 import discord,asyncio,os,json,re,cairosvg,shutil,subprocess,datetime
 from discord import app_commands
+import unicodedata,difflib
 from ollama import AsyncClient
 from time import perf_counter
 from dotenv import load_dotenv
@@ -59,12 +60,38 @@ def load_approved_pronouns():
     except (FileNotFoundError,json.JSONDecodeError,ValueError) as e:
         print(f"Warning: failed to load {APPROVED_PRONOUNS_FILE} ({e}); using defaults.")
         return list(DEFAULT_APPROVED_PRONOUNS)
+HOMOGLYPH_MAP=str.maketrans({
+    "а":"a","в":"b","с":"c","е":"e","ё":"e","һ":"h","і":"i","ї":"i","ј":"j",
+    "к":"k","м":"m","н":"h","о":"o","р":"p","ѕ":"s","т":"t","у":"y","х":"x","ӏ":"l",
+    "А":"a","В":"b","С":"c","Е":"e","Ё":"e","Һ":"h","І":"i","Ї":"i","Ј":"j",
+    "К":"k","М":"m","Н":"h","О":"o","Р":"p","Ѕ":"s","Т":"t","У":"y","Х":"x","Ӏ":"l",
+    "α":"a","β":"b","ε":"e","η":"n","ι":"i","κ":"k","μ":"m","ν":"v","ο":"o",
+    "ρ":"p","ς":"s","τ":"t","υ":"u","χ":"x",
+    "Α":"a","Β":"b","Ε":"e","Η":"n","Ι":"i","Κ":"k","Μ":"m","Ν":"v","Ο":"o",
+    "Ρ":"p","Τ":"t","Υ":"u","Χ":"x",
+})
+ZERO_WIDTH_RE=re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff]")
+def fold_homoglyphs(text:str)->str:
+    cleaned=ZERO_WIDTH_RE.sub("",text)
+    normalized=unicodedata.normalize("NFKC",cleaned)
+    return normalized.translate(HOMOGLYPH_MAP)
 def normalize_pronouns(raw:str)->str:
-    s=raw.strip().lower()
+    s=fold_homoglyphs(raw).strip().lower()
     s=re.sub(r"[\s\-_/]+","/",s).strip("/")
     if s in PRONOUN_AUTOFILL:
         return PRONOUN_AUTOFILL[s]
     return s
+def resolve_pronoun(raw:str,approved_pronouns:list)->tuple[str,bool]:
+    folded=normalize_pronouns(raw)
+    if folded in approved_pronouns:
+        return raw.strip(),False
+    matches=difflib.get_close_matches(folded,approved_pronouns,n=1,cutoff=0.0)
+    if matches:
+        return matches[0],True
+    if approved_pronouns:
+        best=max(approved_pronouns,key=lambda p:difflib.SequenceMatcher(None,folded,p).ratio())
+        return best,True
+    return folded,False
 APPROVED_PRONOUNS=load_approved_pronouns()
 async def ask_ollama(user_id:int,display_name:str,userprompt:str)->str:
     history=ollama_history.setdefault(user_id,[])
@@ -390,18 +417,17 @@ async def run_cmd(cmd:str,args:list,message:discord.Message):
             await echo(f"I set your color to {value.upper()}!",message.channel)
             return
         if key=="pronouns":
-            normalized=normalize_pronouns(value)
             approved_pronouns=load_approved_pronouns()
-            if normalized not in approved_pronouns:
-                approved_list=", ".join(approved_pronouns)
-                await echo(f"Sorry, `{value}` (normalized: `{normalized}`) isn't on the preapproved pronouns list ({approved_list}). I've notified the {mod_role_name} team so a moderator can review and set it for you.",message.channel)
-                mod_channel=prism.get_channel(mod_channel_id)
-                if mod_channel is not None:
-                    mod_role=discord.utils.get(message.guild.roles,name=mod_role_name)
-                    mod_ping=mod_role.mention if mod_role is not None else f"@{mod_role_name}"
-                    await echo(f"{mod_ping} {message.author.mention} ({message.author.id}) requested unapproved pronouns: `{value}` (normalized: `{normalized}`). Use `~sset {message.author.id} pronouns {value}` to set them manually.",mod_channel)
-                return
-            value=normalized
+            stored_value,used_fallback=resolve_pronoun(value,approved_pronouns)
+            users[str(message.author.id)][key]=stored_value
+            save_users(users)
+            await sync_roles(message.guild)
+            await update_nickname(message.author)
+            if used_fallback:
+                await echo(f"I think you made a typo, so I set your pronouns to `{stored_value}` (closest match to what you typed). Let a {mod_role_name} know if you meant something else!",message.channel)
+            else:
+                await echo(f"I set your pronouns to {stored_value}!",message.channel)
+            return
         users[str(message.author.id)][key]=value
         save_users(users)
         await sync_roles(message.guild)
@@ -872,18 +898,17 @@ async def slash_set(interaction:discord.Interaction,key:app_commands.Choice[str]
         await interaction.response.send_message(f"I set your color to {value.upper()}!")
         return
     if k=="pronouns":
-        normalized=normalize_pronouns(value)
         approved_pronouns=load_approved_pronouns()
-        if normalized not in approved_pronouns:
-            approved_list=", ".join(approved_pronouns)
-            await interaction.response.send_message(f"Sorry, `{value}` (normalized: `{normalized}`) isn't on the preapproved pronouns list ({approved_list}). I've notified the {mod_role_name} team so a moderator can review and set it for you.")
-            mod_channel=prism.get_channel(mod_channel_id)
-            if mod_channel is not None:
-                mod_role=discord.utils.get(interaction.guild.roles,name=mod_role_name)
-                mod_ping=mod_role.mention if mod_role is not None else f"@{mod_role_name}"
-                await echo(f"{mod_ping} {interaction.user.mention} ({interaction.user.id}) requested unapproved pronouns: `{value}` (normalized: `{normalized}`). Use `~sset {interaction.user.id} pronouns {value}` to set them manually.",mod_channel)
-            return
-        value=normalized
+        stored_value,used_fallback=resolve_pronoun(value,approved_pronouns)
+        users[user_id][k]=stored_value
+        save_users(users)
+        await sync_roles(interaction.guild)
+        await update_nickname(interaction.user)
+        if used_fallback:
+            await interaction.response.send_message(f"I think you made a typo, so I set your pronouns to `{stored_value}` (closest match to what you typed). Let a {mod_role_name} know if you meant something else!")
+        else:
+            await interaction.response.send_message(f"I set your pronouns to {stored_value}!")
+        return
     users[user_id][k]=value
     save_users(users)
     await sync_roles(interaction.guild)
