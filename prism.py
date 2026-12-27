@@ -393,7 +393,9 @@ async def run_cmd(cmd:str,args:list,message:discord.Message):
         await message.delete()
         await echo(" ".join(args),message.channel)
     elif cmd=="set":
-        if any(char in "".join(args) for char in ("|","<",">")):await echo("There's about a 80% chance you just tried to literally type ~set <bob|he/him|red> or something like that. I'd like to first imform you that you are an idiot. Secondly, the correct commands are ~set name bob, ~set pronouns he/him, or ~set color ff0000. Please try again.",message.channel)
+        if any(char in "".join(args) for char in ("|","<",">")):
+            await echo("There's about a 80% chance you just tried to literally type ~set <bob|he/him|red> or something like that. I'd like to first imform you that you are an idiot. Secondly, the correct commands are ~set name bob, ~set pronouns he/him, or ~set color ff0000. Please try again.",message.channel)
+            return
         if len(args)<2:
             await echo("Usage: ~set <name|pronouns|color> <value>",message.channel)
             return
@@ -402,6 +404,9 @@ async def run_cmd(cmd:str,args:list,message:discord.Message):
         if key not in ["name","pronouns","color"]:
             await echo("Usage: ~set <name|pronouns|color> <value>",message.channel)
             return
+            user_id=str(message.author.id)
+            if user_id not in users:
+                users[user_id]={"name":"unknown","pronouns":"try ~set or ~help","color":"000000","offenses":"0","roles":[]}
         if key=="color":
             try:color=int(value,16)
             except ValueError:
@@ -902,18 +907,20 @@ async def slash_set(interaction:discord.Interaction,key:app_commands.Choice[str]
         stored_value,used_fallback=resolve_pronoun(value,approved_pronouns)
         users[user_id][k]=stored_value
         save_users(users)
+        await interaction.response.defer()
         await sync_roles(interaction.guild)
         await update_nickname(interaction.user)
         if used_fallback:
-            await interaction.response.send_message(f"I think you made a typo, so I set your pronouns to `{stored_value}` (closest match to what you typed). Let a {mod_role_name} know if you meant something else!")
+            await interaction.followup.send(f"I think you made a typo, so I set your pronouns to `{stored_value}` (closest match to what you typed). Let a {mod_role_name} know if you meant something else!")
         else:
-            await interaction.response.send_message(f"I set your pronouns to {stored_value}!")
+            await interaction.followup.send(f"I set your pronouns to {stored_value}!")
         return
     users[user_id][k]=value
     save_users(users)
+    await interaction.response.defer()
     await sync_roles(interaction.guild)
     await update_nickname(interaction.user)
-    await interaction.response.send_message(f"I set your {k} to {value}!")
+    await interaction.followup.send(f"I set your {k} to {value}!")
 @tree.command(name="sset",description="Set another member's name, pronouns, or color (mod only)",guild=GUILD_OBJ)
 @app_commands.choices(key=[
     app_commands.Choice(name="name",value="name"),
@@ -944,9 +951,10 @@ async def slash_sset(interaction:discord.Interaction,member:discord.Member,key:a
         return
     users[target_id][k]=value
     save_users(users)
+    await interaction.response.defer()
     await sync_roles(interaction.guild)
     await update_nickname(member)
-    await interaction.response.send_message(f"I set {member.mention}'s {k} to {value}!")
+    await interaction.followup.send(f"I set {member.mention}'s {k} to {value}!")
 @tree.command(name="source",description="Show repo link, LICENSE, or JSON files",guild=GUILD_OBJ)
 async def slash_source(interaction:discord.Interaction,target:str=None):
     json_files=sorted(f for f in os.listdir(BASE_DIR) if f.endswith(".json") and os.path.isfile(os.path.join(BASE_DIR,f)))
@@ -1002,20 +1010,26 @@ async def slash_flag(interaction:discord.Interaction,code:str):
         svg_file=f"{safe_code}.svg"
         png_file=f"{safe_code}.png"
         with open(svg_file,"w") as file:file.write(svg)
+        render_ok=False
         try:
             cairosvg.svg2png(bytestring=svg.encode("utf-8"),write_to=png_file,output_width=1200)
+            render_ok=True
             await interaction.followup.send(file=discord.File(png_file,filename=png_file))
         finally:
             if os.path.exists(png_file):os.remove(png_file)
-            safe_author_name=re.sub(r"[^A-Za-z0-9_.-]","_",interaction.user.name).strip(".")
-            if not safe_author_name or safe_author_name in {".",".."}:
-                safe_author_name=f"user-{interaction.user.id}"
-            output_directory=os.path.join("/home/firebot/git/Flags/special/generated",safe_author_name)
-            os.makedirs(output_directory,exist_ok=True)
-            destination=os.path.join(output_directory,svg_file)
-            shutil.move(svg_file,destination)
-            subprocess.run(["git","sync"])
-        await interaction.followup.send(f"Generated flag saved as `{safe_author_name}/{svg_file}`.")
+            if render_ok:
+                safe_author_name=re.sub(r"[^A-Za-z0-9_.-]","_",interaction.user.name).strip(".")
+                if not safe_author_name or safe_author_name in {".",".."}:
+                    safe_author_name=f"user-{interaction.user.id}"
+                output_directory=os.path.join("/home/firebot/git/Flags/special/generated",safe_author_name)
+                os.makedirs(output_directory,exist_ok=True)
+                destination=os.path.join(output_directory,svg_file)
+                shutil.move(svg_file,destination)
+                subprocess.run(["git","sync"])
+            else:
+                if os.path.exists(svg_file):os.remove(svg_file)
+        if render_ok:
+            await interaction.followup.send(f"Generated flag saved as `{safe_author_name}/{svg_file}`.")
     except ValueError as e:await interaction.followup.send(f"Invalid flag code: {e}")
     except Exception as e:await interaction.followup.send(f"Failed to generate flag: {e}")
 @tree.command(name="role",description="View or edit a member's roles",guild=GUILD_OBJ)
@@ -1025,9 +1039,15 @@ async def slash_flag(interaction:discord.Interaction,code:str):
     app_commands.Choice(name="del",value="del"),
     app_commands.Choice(name="tgl",value="tgl"),
 ])
-async def slash_role(interaction:discord.Interaction,action:app_commands.Choice[str],role:str,member:discord.Member):
+async def slash_role(interaction:discord.Interaction,action:app_commands.Choice[str],role:str,member:discord.Member=None):
     act=action.value
     role_name=resolve_role(role)
+    if member is None:
+        if act=="shw":
+            member=interaction.user
+        else:
+            await interaction.response.send_message("Please specify a member for this action.",ephemeral=True)
+            return
     user_id=str(member.id)
     if act=="shw":
         if role_name is None:
@@ -1057,17 +1077,19 @@ async def slash_role(interaction:discord.Interaction,action:app_commands.Choice[
             await interaction.response.send_message(f"{member.mention} already has `{role_name}`.")
             return
         users[user_id]["roles"].append(role_name)
+        await interaction.response.defer()
         save_users(users)
         await sync_roles(interaction.guild)
-        await interaction.response.send_message(f"Added `{role_name}` to {member.mention}.")
+        await interaction.followup.send(f"Added `{role_name}` to {member.mention}.")
     elif act=="del":
         if role_name not in users[user_id]["roles"]:
             await interaction.response.send_message(f"{member.mention} does not have `{role_name}`.")
             return
         users[user_id]["roles"].remove(role_name)
+        await interaction.response.defer()
         save_users(users)
         await sync_roles(interaction.guild)
-        await interaction.response.send_message(f"Removed `{role_name}` from {member.mention}.")
+        await interaction.followup.send(f"Removed `{role_name}` from {member.mention}.")
     elif act=="tgl":
         if role_name in users[user_id]["roles"]:
             users[user_id]["roles"].remove(role_name)
@@ -1075,9 +1097,10 @@ async def slash_role(interaction:discord.Interaction,action:app_commands.Choice[
         else:
             users[user_id]["roles"].append(role_name)
             action_taken="added"
+        await interaction.response.defer()
         save_users(users)
         await sync_roles(interaction.guild)
-        await interaction.response.send_message(f"{action_taken.capitalize()} `{role_name}` for {member.mention}.")
+        await interaction.followup.send(f"{action_taken.capitalize()} `{role_name}` for {member.mention}.")
 @tree.command(name="purge",description="Delete messages in this channel (mod only)",guild=GUILD_OBJ)
 async def slash_purge(interaction:discord.Interaction,count:int,bots_only:bool=False,member:discord.Member=None):
     if not has_role(interaction.user,mod_role_name):
@@ -1098,13 +1121,19 @@ async def slash_flush(interaction:discord.Interaction):
     except FileNotFoundError:
         await interaction.response.send_message("No chat log found.")
         return
+    if not chat_logs.strip():
+        await interaction.response.send_message("Chat log buffer is already empty.")
+        return
+    await interaction.response.defer(thinking=True)
+    logs_channel=prism.get_channel(logs_channel_id)
     try:
-        await echo(chat_logs,prism.get_channel(logs_channel_id))
+        for i in range(0,len(chat_logs),1999):
+            await echo(chat_logs[i:i+1999],logs_channel)
     except Exception as e:
-        await interaction.response.send_message(f"Failed to flush chat log: {e}")
+        await interaction.followup.send(f"Failed to flush chat log: {e}")
         return
     with open(CHAT_LOG_FILE,"w") as chat_log:chat_log.write("")
-    await interaction.response.send_message("Flushed chat log buffer.")
+    await interaction.followup.send("Flushed chat log buffer.")
 @tree.command(name="reboot",description="Reboot the bot (dev only)",guild=GUILD_OBJ)
 async def slash_reboot(interaction:discord.Interaction):
     if not has_role(interaction.user,dev_role_name):
