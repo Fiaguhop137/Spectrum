@@ -1,4 +1,5 @@
 import discord,asyncio,os,json,re,cairosvg,shutil,subprocess,datetime
+from discord import app_commands
 from ollama import AsyncClient
 from time import perf_counter
 from dotenv import load_dotenv
@@ -10,7 +11,8 @@ USERS_FILE="users.json"
 ROLES_FILE="roles.json"
 REPO_URL="https://github.com/Fiaguhop137/Spectrum"
 BASE_DIR=os.path.dirname(os.path.abspath(__file__))
-APPROVED_PRONOUNS=[
+APPROVED_PRONOUNS_FILE=os.path.join(BASE_DIR,"approved_pronouns.json")
+DEFAULT_APPROVED_PRONOUNS=[
     "he/him",
     "she/her",
     "they/them",
@@ -19,11 +21,67 @@ APPROVED_PRONOUNS=[
     "they/he",
     "they/she",
     "it/its",
+    "he/it",
+    "she/it",
+    "they/it",
+    "xe/xem",
+    "ze/zir",
+    "ze/hir",
+    "ey/em",
+    "fae/faer",
     "any",
+    "any/all",
     "ask",
     "none",
     "neo",
 ]
+PRONOUN_AUTOFILL={
+    "he":"he/him",
+    "she":"she/her",
+    "they":"they/them",
+    "it":"it/its",
+    "xe":"xe/xem",
+    "ze":"ze/zir",
+    "ey":"ey/em",
+    "fae":"fae/faer",
+}
+def load_approved_pronouns():
+    try:
+        with open(APPROVED_PRONOUNS_FILE,"r",encoding="utf-8") as file:
+            data=json.load(file)
+        if isinstance(data,dict):
+            items=data.get("approved",[])
+        elif isinstance(data,list):
+            items=data
+        else:
+            raise ValueError("approved_pronouns.json must be a JSON list")
+        return [str(p).strip().lower() for p in items if str(p).strip()]
+    except (FileNotFoundError,json.JSONDecodeError,ValueError) as e:
+        print(f"Warning: failed to load {APPROVED_PRONOUNS_FILE} ({e}); using defaults.")
+        return list(DEFAULT_APPROVED_PRONOUNS)
+def normalize_pronouns(raw:str)->str:
+    s=raw.strip().lower()
+    s=re.sub(r"[\s\-_/]+","/",s).strip("/")
+    if s in PRONOUN_AUTOFILL:
+        return PRONOUN_AUTOFILL[s]
+    return s
+APPROVED_PRONOUNS=load_approved_pronouns()
+async def ask_ollama(user_id:int,display_name:str,userprompt:str)->str:
+    history=ollama_history.setdefault(user_id,[])
+    user_msg={"role":"user","content":f"{display_name}: {userprompt}"}
+    messages=[{"role":"system","content":prismprompt}]+history+[user_msg]
+    try:
+        response_data=await ollama.chat(model='dolphin-mistral',messages=messages)
+        reply=(response_data.message.content if hasattr(response_data,"message") else response_data.get("message",{}).get("content","")).strip()
+        if not reply:
+            return "I couldn't generate a response. Please try again."
+        history.append(user_msg)
+        history.append({"role":"assistant","content":reply})
+        if len(history)>MAX_OLLAMA_MESSAGES:
+            ollama_history[user_id]=history[-MAX_OLLAMA_MESSAGES:]
+        return reply
+    except Exception as e:
+        return f"Sorry, I couldn't reach Ollama right now ({e})."
 open(CHAT_LOG_FILE,"a").close()
 TOKEN=os.getenv("DISCORD_TOKEN")
 intents=discord.Intents.default()
@@ -32,6 +90,9 @@ intents.members=True
 intents.message_content=True
 prism=discord.Client(intents=intents)
 ollama=AsyncClient()
+tree=app_commands.CommandTree(prism)
+ollama_history={}
+MAX_OLLAMA_MESSAGES=20
 spectrum_server_id=1511895185007579206
 spectrum_channel_id=1534523744779763823
 mod_channel_id=1534523821762281602
@@ -266,23 +327,17 @@ async def run_cmd(cmd:str,args:list,message:discord.Message):
     if cmd=="help":
         if args and args[0]in["--more","-m"]:
             userprompt=' '.join(args[1:]) if len(args)>1 else ""
-            if userprompt:
+            if userprompt.strip().lower() in ("reset","--reset"):
+                ollama_history.pop(message.author.id,None)
+                await echo("Cleared your Prism chat memory!",message.channel)
+            elif userprompt:
                 response=await echo("Loading...",message.channel)
-                try:
-                    response_data=await ollama.generate(
-                        model='dolphin-mistral',
-                        prompt=f"{prismprompt}\n\nThis question was asked by {message.author.display_name}: {userprompt}"
-                    )
-                    reply=(response_data.response if hasattr(response_data,"response") else response_data.get("response","")).strip()
-                    if not reply:
-                        reply="I couldn't generate a response. Please try again."
-                    await response.edit(content=reply[:2000])
-                    for i in range(2000,len(reply),2000):
-                        await echo(reply[i:i+2000],message.channel)
-                except Exception as e:
-                    await response.edit(content=f"Sorry, I couldn't reach Ollama right now ({e}).")
+                reply=await ask_ollama(message.author.id,message.author.display_name,userprompt)
+                await response.edit(content=reply[:2000])
+                for i in range(2000,len(reply),2000):
+                    await echo(reply[i:i+2000],message.channel)
             else:
-                await echo("To use this help command, simply type \"~help -m\" followed by your question.",message.channel)
+                await echo("To use this help command, simply type \"~help -m\" followed by your question (or \"~help -m reset\" to clear chat memory).",message.channel)
         else:
             await echo(
                 '```markdown\n'
@@ -335,15 +390,16 @@ async def run_cmd(cmd:str,args:list,message:discord.Message):
             await echo(f"I set your color to {value.upper()}!",message.channel)
             return
         if key=="pronouns":
-            normalized=value.strip().lower()
-            if normalized not in APPROVED_PRONOUNS:
-                approved_list=", ".join(APPROVED_PRONOUNS)
-                await echo(f"Sorry, `{value}` isn't on the preapproved pronouns list ({approved_list}). I've notified the {mod_role_name} team so a moderator can review and set it for you.",message.channel)
+            normalized=normalize_pronouns(value)
+            approved_pronouns=load_approved_pronouns()
+            if normalized not in approved_pronouns:
+                approved_list=", ".join(approved_pronouns)
+                await echo(f"Sorry, `{value}` (normalized: `{normalized}`) isn't on the preapproved pronouns list ({approved_list}). I've notified the {mod_role_name} team so a moderator can review and set it for you.",message.channel)
                 mod_channel=prism.get_channel(mod_channel_id)
                 if mod_channel is not None:
                     mod_role=discord.utils.get(message.guild.roles,name=mod_role_name)
                     mod_ping=mod_role.mention if mod_role is not None else f"@{mod_role_name}"
-                    await echo(f"{mod_ping} {message.author.mention} ({message.author.id}) requested unapproved pronouns: `{value}`. Use `~sset {message.author.id} pronouns {value}` to set them manually.",mod_channel)
+                    await echo(f"{mod_ping} {message.author.mention} ({message.author.id}) requested unapproved pronouns: `{value}` (normalized: `{normalized}`). Use `~sset {message.author.id} pronouns {value}` to set them manually.",mod_channel)
                 return
             value=normalized
         users[str(message.author.id)][key]=value
@@ -746,7 +802,290 @@ async def on_ready():
     if server is None:
         return
     await sync_roles(server)
-    for user in server.members:
+    try:
+        await tree.sync(guild=discord.Object(id=spectrum_server_id))
+    except Exception as e:
+        print(f"Failed to sync slash commands: {e}")
+        for user in server.members:
         await update_nickname(user)
     await echo("Prism has rebooted! Type ~help for a list of commands.",prism.get_channel(spectrum_channel_id))
-prism.run(TOKEN)
+GUILD_OBJ=discord.Object(id=spectrum_server_id)
+@tree.command(name="ping",description="Get the bot's latency",guild=GUILD_OBJ)
+async def slash_ping(interaction:discord.Interaction):
+    start_time=perf_counter()
+    await interaction.response.send_message("Pong! (calculating, please wait...)")
+    end_time=perf_counter()
+    await interaction.edit_original_response(content=f"pong!: {(prism.latency+end_time-start_time)*500:.2f}ms")
+@tree.command(name="help",description="Show help or ask Prism a question",guild=GUILD_OBJ)
+@app_commands.describe(prompt="Optional question for Prism, or 'reset' to clear chat memory")
+async def slash_help(interaction:discord.Interaction,prompt:str=None):
+    if prompt is not None and prompt.strip():
+        if prompt.strip().lower() in ("reset","--reset"):
+            ollama_history.pop(interaction.user.id,None)
+            await interaction.response.send_message("Cleared your Prism chat memory!")
+            return
+        await interaction.response.defer(thinking=True)
+        reply=await ask_ollama(interaction.user.id,interaction.user.display_name,prompt)
+        await interaction.followup.send(reply[:2000])
+        for i in range(2000,len(reply),2000):
+            await interaction.followup.send(reply[i:i+2000])
+    else:
+        await interaction.response.send_message(
+            '```markdown\n'
+            ' ≈Available commands: \n'
+            ' /help (or ~help)                        - Show this help message / ask Prism\n'
+            ' /ping (or ~ping)                        - Get the bot\'s latency\n'
+            ' /echo (or ~echo) <message>              - Echoes the message back\n'
+            ' /set (or ~set) <name|pronouns|color> <v>- Set your name, pronouns, or color\n'
+           f' /sset (or ~sset) <user> <key> <value>   - Set another member\'s info ({mod_role_name} only)\n'
+            ' /source (or ~source) [target]           - Show repo link, LICENSE, or JSON files\n'
+            ' /flag (or ~flag) <code>                 - Generate a flag from hex color code\n'
+            ' /flush (or ~flush)                      - Immediately send the entire log buffer\n'
+           f' /reboot (or ~reboot)                    - Reboot the bot ({dev_role_name} only)\n'
+           f' /purge (or ~purge) <count>              - Delete messages ({mod_role_name} only)\n'
+           f' /role (or ~role) <tgl|shw|add|del>      - Edit a member\'s roles ({mod_role_name} only)\n'
+            '```'
+        )
+@tree.command(name="set",description="Set your name, pronouns, or color",guild=GUILD_OBJ)
+@app_commands.choices(key=[
+    app_commands.Choice(name="name",value="name"),
+    app_commands.Choice(name="pronouns",value="pronouns"),
+    app_commands.Choice(name="color",value="color"),
+])
+async def slash_set(interaction:discord.Interaction,key:app_commands.Choice[str],value:str):
+    k=key.value
+    user_id=str(interaction.user.id)
+    if user_id not in users:
+        users[user_id]={"name":"unknown","pronouns":"try ~set or ~help","color":"000000","offenses":"0","roles":[]}
+    if k=="color":
+        try:color=int(value,16)
+        except ValueError:
+            await interaction.response.send_message("Color must be a valid 6 digit hexadecimal value, e.g. FFAA00.",ephemeral=True)
+            return
+        if color<0x000000 or color>0xFFFFFF or len(value)!=6:
+            await interaction.response.send_message("Color must be a valid 6 digit hexadecimal value, e.g. FFAA00.",ephemeral=True)
+            return
+        users[user_id][k]=value.upper()
+        save_users(users)
+        role=discord.utils.get(interaction.guild.roles,name=user_id)
+        if role is not None:await role.edit(color=discord.Colour(color))
+        await interaction.response.send_message(f"I set your color to {value.upper()}!")
+        return
+    if k=="pronouns":
+        normalized=normalize_pronouns(value)
+        approved_pronouns=load_approved_pronouns()
+        if normalized not in approved_pronouns:
+            approved_list=", ".join(approved_pronouns)
+            await interaction.response.send_message(f"Sorry, `{value}` (normalized: `{normalized}`) isn't on the preapproved pronouns list ({approved_list}). I've notified the {mod_role_name} team so a moderator can review and set it for you.")
+            mod_channel=prism.get_channel(mod_channel_id)
+            if mod_channel is not None:
+                mod_role=discord.utils.get(interaction.guild.roles,name=mod_role_name)
+                mod_ping=mod_role.mention if mod_role is not None else f"@{mod_role_name}"
+                await echo(f"{mod_ping} {interaction.user.mention} ({interaction.user.id}) requested unapproved pronouns: `{value}` (normalized: `{normalized}`). Use `~sset {interaction.user.id} pronouns {value}` to set them manually.",mod_channel)
+            return
+        value=normalized
+    users[user_id][k]=value
+    save_users(users)
+    await sync_roles(interaction.guild)
+    await update_nickname(interaction.user)
+    await interaction.response.send_message(f"I set your {k} to {value}!")
+@tree.command(name="sset",description="Set another member's name, pronouns, or color (mod only)",guild=GUILD_OBJ)
+@app_commands.choices(key=[
+    app_commands.Choice(name="name",value="name"),
+    app_commands.Choice(name="pronouns",value="pronouns"),
+    app_commands.Choice(name="color",value="color"),
+])
+async def slash_sset(interaction:discord.Interaction,member:discord.Member,key:app_commands.Choice[str],value:str):
+    if not has_role(interaction.user,mod_role_name):
+        await interaction.response.send_message(f"You need the {mod_role_name} role to use this command.",ephemeral=True)
+        return
+    k=key.value
+    target_id=str(member.id)
+    if target_id not in users:
+        users[target_id]={"name":"unknown","pronouns":"try ~set or ~help","color":"000000","offenses":"0","roles":[]}
+    if k=="color":
+        try:color=int(value,16)
+        except ValueError:
+            await interaction.response.send_message("Color must be a valid 6 digit hexadecimal value, e.g. FFAA00.",ephemeral=True)
+            return
+        if color<0x000000 or color>0xFFFFFF or len(value)!=6:
+            await interaction.response.send_message("Color must be a valid 6 digit hexadecimal value, e.g. FFAA00.",ephemeral=True)
+            return
+        users[target_id][k]=value.upper()
+        save_users(users)
+        role=discord.utils.get(interaction.guild.roles,name=target_id)
+        if role is not None:await role.edit(color=discord.Colour(color))
+        await interaction.response.send_message(f"I set {member.mention}'s color to {value.upper()}!")
+        return
+    users[target_id][k]=value
+    save_users(users)
+    await sync_roles(interaction.guild)
+    await update_nickname(member)
+    await interaction.response.send_message(f"I set {member.mention}'s {k} to {value}!")
+@tree.command(name="source",description="Show repo link, LICENSE, or JSON files",guild=GUILD_OBJ)
+async def slash_source(interaction:discord.Interaction,target:str=None):
+    json_files=sorted(f for f in os.listdir(BASE_DIR) if f.endswith(".json") and os.path.isfile(os.path.join(BASE_DIR,f)))
+    if not target:
+        files_list=", ".join(f"`{f}`" for f in json_files) if json_files else "none"
+        await interaction.response.send_message(f"**Source repository:** {REPO_URL}\n**License:** `LICENSE` (`/source license`)\n**JSON files:** {files_list}")
+        return
+    t=target.lower()
+    if t in ("repo","url","github"):
+        await interaction.response.send_message(REPO_URL)
+        return
+    if t=="license":
+        license_path=os.path.join(BASE_DIR,"LICENSE")
+        try:
+            with open(license_path,"r",encoding="utf-8") as file:content=file.read()
+        except FileNotFoundError:
+            await interaction.response.send_message("LICENSE file not found.")
+            return
+        if len(content)<=1990:
+            await interaction.response.send_message(f"```\n{content}\n```")
+        else:
+            await interaction.response.send_message("LICENSE is over 2000 characters, sending as a file:",file=discord.File(license_path,filename="LICENSE"))
+        return
+    matched=None
+    for f in json_files:
+        if t==f.lower() or f"{t}.json"==f.lower():
+            matched=f
+            break
+    if matched is None:
+        files_list=", ".join(f"`{f}`" for f in json_files) if json_files else "none"
+        await interaction.response.send_message(f"Unknown source target `{target}`. Try `repo`, `license`, or one of: {files_list}")
+        return
+    json_path=os.path.join(BASE_DIR,matched)
+    with open(json_path,"r",encoding="utf-8") as file:content=file.read()
+    if len(content)<=1985:
+        await interaction.response.send_message(f"```json\n{content}\n```")
+    else:
+        await interaction.response.send_message(f"`{matched}` is over 2000 characters, sending as a file:",file=discord.File(json_path,filename=matched))
+@tree.command(name="echo",description="Echoes a message back",guild=GUILD_OBJ)
+async def slash_echo(interaction:discord.Interaction,message:str):
+    await interaction.response.send_message(message)
+@tree.command(name="flag",description="Generate a flag based on a hex color code",guild=GUILD_OBJ)
+async def slash_flag(interaction:discord.Interaction,code:str):
+    await interaction.response.defer(thinking=True)
+    user_id=str(interaction.user.id)
+    user_name=users[user_id]["name"] if user_id in users else interaction.user.display_name
+    try:
+        svg=generate_flag(code,user_name)
+        safe_code=re.sub(r"[^0-9a-f>o]","",code.lower())
+        if not safe_code:
+            await interaction.followup.send("Invalid flag code.")
+            return
+        svg_file=f"{safe_code}.svg"
+        png_file=f"{safe_code}.png"
+        with open(svg_file,"w") as file:file.write(svg)
+        try:
+            cairosvg.svg2png(bytestring=svg.encode("utf-8"),write_to=png_file,output_width=1200)
+            await interaction.followup.send(file=discord.File(png_file,filename=png_file))
+        finally:
+            if os.path.exists(png_file):os.remove(png_file)
+            safe_author_name=re.sub(r"[^A-Za-z0-9_.-]","_",interaction.user.name).strip(".")
+            if not safe_author_name or safe_author_name in {".",".."}:
+                safe_author_name=f"user-{interaction.user.id}"
+            output_directory=os.path.join("/home/firebot/git/Flags/special/generated",safe_author_name)
+            os.makedirs(output_directory,exist_ok=True)
+            destination=os.path.join(output_directory,svg_file)
+            shutil.move(svg_file,destination)
+            subprocess.run(["git","sync"])
+        await interaction.followup.send(f"Generated flag saved as `{safe_author_name}/{svg_file}`.")
+    except ValueError as e:await interaction.followup.send(f"Invalid flag code: {e}")
+    except Exception as e:await interaction.followup.send(f"Failed to generate flag: {e}")
+@tree.command(name="role",description="View or edit a member's roles",guild=GUILD_OBJ)
+@app_commands.choices(action=[
+    app_commands.Choice(name="show",value="shw"),
+    app_commands.Choice(name="add",value="add"),
+    app_commands.Choice(name="del",value="del"),
+    app_commands.Choice(name="tgl",value="tgl"),
+])
+async def slash_role(interaction:discord.Interaction,action:app_commands.Choice[str],role:str,member:discord.Member):
+    act=action.value
+    role_name=resolve_role(role)
+    user_id=str(member.id)
+    if act=="shw":
+        if role_name is None:
+            if user_id not in users or "roles" not in users[user_id] or not users[user_id]["roles"]:
+                await interaction.response.send_message(f"{member.mention} has no roles.")
+                return
+            role_list=", ".join(f"`{r}`" for r in users[user_id]["roles"])
+            await interaction.response.send_message(f"{member.mention} has the following roles: {role_list}")
+        else:
+            if user_id not in users or "roles" not in users[user_id] or role_name not in users[user_id]["roles"]:
+                await interaction.response.send_message(f"{member.mention} does not have `{role_name}`.")
+            else:
+                await interaction.response.send_message(f"{member.mention} has `{role_name}`.")
+        return
+    if not has_role(interaction.user,mod_role_name):
+        await interaction.response.send_message(f"You need the {mod_role_name} role to use this command.",ephemeral=True)
+        return
+    if role_name is None:
+        await interaction.response.send_message("Role not found.",ephemeral=True)
+        return
+    if user_id not in users:
+        users[user_id]={"name":"unknown","pronouns":"try ~set or ~help","color":"000000","offenses":"0","roles":[]}
+    if "roles" not in users[user_id]:
+        users[user_id]["roles"]=[]
+    if act=="add":
+        if role_name in users[user_id]["roles"]:
+            await interaction.response.send_message(f"{member.mention} already has `{role_name}`.")
+            return
+        users[user_id]["roles"].append(role_name)
+        save_users(users)
+        await sync_roles(interaction.guild)
+        await interaction.response.send_message(f"Added `{role_name}` to {member.mention}.")
+    elif act=="del":
+        if role_name not in users[user_id]["roles"]:
+            await interaction.response.send_message(f"{member.mention} does not have `{role_name}`.")
+            return
+        users[user_id]["roles"].remove(role_name)
+        save_users(users)
+        await sync_roles(interaction.guild)
+        await interaction.response.send_message(f"Removed `{role_name}` from {member.mention}.")
+    elif act=="tgl":
+        if role_name in users[user_id]["roles"]:
+            users[user_id]["roles"].remove(role_name)
+            action_taken="removed"
+        else:
+            users[user_id]["roles"].append(role_name)
+            action_taken="added"
+        save_users(users)
+        await sync_roles(interaction.guild)
+        await interaction.response.send_message(f"{action_taken.capitalize()} `{role_name}` for {member.mention}.")
+@tree.command(name="purge",description="Delete messages in this channel (mod only)",guild=GUILD_OBJ)
+async def slash_purge(interaction:discord.Interaction,count:int,bots_only:bool=False,member:discord.Member=None):
+    if not has_role(interaction.user,mod_role_name):
+        await interaction.response.send_message("You are not authorized to use this command.",ephemeral=True)
+        return
+    await interaction.response.defer(ephemeral=True)
+    if bots_only:
+        deleted=await interaction.channel.purge(limit=count,check=lambda m:m.author.bot)
+    elif member is not None:
+        deleted=await interaction.channel.purge(limit=count,check=lambda m:m.author.id==member.id)
+    else:
+        deleted=await interaction.channel.purge(limit=count)
+    await interaction.followup.send(f"Deleted {len(deleted)} messages.",ephemeral=True)
+@tree.command(name="flush",description="Immediately send the entire log buffer",guild=GUILD_OBJ)
+async def slash_flush(interaction:discord.Interaction):
+    try:
+        with open(CHAT_LOG_FILE,"r") as chat_log:chat_logs=chat_log.read()
+    except FileNotFoundError:
+        await interaction.response.send_message("No chat log found.")
+        return
+    try:
+        await echo(chat_logs,prism.get_channel(logs_channel_id))
+    except Exception as e:
+        await interaction.response.send_message(f"Failed to flush chat log: {e}")
+        return
+    with open(CHAT_LOG_FILE,"w") as chat_log:chat_log.write("")
+    await interaction.response.send_message("Flushed chat log buffer.")
+@tree.command(name="reboot",description="Reboot the bot (dev only)",guild=GUILD_OBJ)
+async def slash_reboot(interaction:discord.Interaction):
+    if not has_role(interaction.user,dev_role_name):
+        await interaction.response.send_message("You are not authorized to use this command.",ephemeral=True)
+        return
+    await interaction.response.send_message("Rebooting...")
+    reboot="/home/firebot/git/Spectrum/restart_prism.sh"
+    os.execv(reboot,[reboot])
+prism.run(TOKEN)    
