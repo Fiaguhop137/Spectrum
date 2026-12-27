@@ -832,7 +832,7 @@ async def on_ready():
         await tree.sync(guild=discord.Object(id=spectrum_server_id))
     except Exception as e:
         print(f"Failed to sync slash commands: {e}")
-        for user in server.members:
+    for user in server.members:
         await update_nickname(user)
     await echo("Prism has rebooted! Type ~help for a list of commands.",prism.get_channel(spectrum_channel_id))
 GUILD_OBJ=discord.Object(id=spectrum_server_id)
