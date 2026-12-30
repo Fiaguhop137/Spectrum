@@ -128,21 +128,6 @@ member_role_name="ultraviolet"
 dev_role_name="infrared"
 owner_role_name="radio"
 mod_role_name="xray"
-banned_words=[
-    "nigger",
-    "faggot",
-    "retard",
-    "nigga",
-    "tranny",
-    "semit",
-    "maoist",
-    "neomao",
-    "easton",
-    "zou",
-    "67",
-    "cracka",
-    "nilla",
-]
 with open(__file__,"r",encoding="utf-8") as self:
     prismprompt="You are a helpful assistant named Prism. Your job is to help users with their questions for the Spectrum discord server. Keep in mind that you should keep your responses concise and helpful. No other bots are installed in this server, and only the following information is relevant. Do not provide any information that is not in the following context.\n\nHere is how prism works:\n"+self.read()
 for data_file in (USERS_FILE,ROLES_FILE):
@@ -151,7 +136,34 @@ for data_file in (USERS_FILE,ROLES_FILE):
             prismprompt+=f"\n\n{data_file}:\n"+file.read()
     except FileNotFoundError:
         pass
-banned_words=re.compile(r"\b(?:"+"|".join(map(re.escape,banned_words))+r")\b",re.IGNORECASE,)
+BANNED_WORDS_FILE=os.path.join(BASE_DIR,"banned_words.json")
+def load_banned_words():
+    try:
+        with open(BANNED_WORDS_FILE,"r",encoding="utf-8") as file:
+            data=json.load(file)
+        if not isinstance(data,list):
+            raise ValueError("banned_words.json must be a JSON list")
+        return [str(w).strip() for w in data if str(w).strip()]
+    except (FileNotFoundError,json.JSONDecodeError,ValueError) as e:
+        print(f"Warning: failed to load {BANNED_WORDS_FILE} ({e}); using empty list.")
+        return []
+def compile_banned_words(words):
+    if not words:
+        return None
+    return re.compile(r"\b(?:"+"|".join(map(re.escape,words))+r")\b",re.IGNORECASE)
+_banned_words_mtime=None
+banned_words=None
+def get_banned_words_pattern():
+    global _banned_words_mtime,banned_words
+    try:
+        mtime=os.path.getmtime(BANNED_WORDS_FILE)
+    except OSError:
+        mtime=None
+    if mtime!=_banned_words_mtime:
+        _banned_words_mtime=mtime
+        banned_words=compile_banned_words(load_banned_words())
+    return banned_words
+get_banned_words_pattern()
 alternating_spam_pattern=re.compile(r"^(?P<first>.+)\n(?P<second>.+)\n(?P=first)\n(?P=second)\n(?P=first)$",re.DOTALL)
 def load_users():
     try:
@@ -798,7 +810,8 @@ async def on_message(message:discord.Message):
             chat_log.write(chat_logs[1999:])
     with open(CHAT_LOG_FILE,"a") as chat_log:
         chat_log.write(f"[{datetime.datetime.now(ZoneInfo('America/New_York')).isoformat()}, "f"{message.guild}/{message.channel}] "f"{message.author}({message.author.id}): "f"{message.content}\n")
-    if banned_words.search(message.content):
+    active_banned=get_banned_words_pattern()
+    if active_banned and active_banned.search(message.content):
         await message.delete()
         await echo(f"{message.author.mention}, that message was flagged as offensive, inappropriate, and/or vulgar. Ping a {mod_role_name} if you believe this is a mistake.",message.channel)
         await echo(f"Deleted message from {message.author} in {message.guild}/{message.channel}: {message.content}",prism.get_channel(mod_channel_id))
