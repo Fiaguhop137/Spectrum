@@ -1012,11 +1012,83 @@ async def on_message(message:discord.Message):
     await update_nickname(message.author)
     await run_cmd(cmd,args,message=message,is_slash=False)
     await update_nickname(message.author)
+class JoinRoleView(discord.ui.View):
+    def __init__(self,member_id:int,member_name:str,guild_id:int):
+        super().__init__(timeout=None)
+        self.member_id=member_id
+        self.member_name=member_name
+        self.guild_id=guild_id
+        add_btn=discord.ui.Button(
+            label=f"Add {member_role_name}",
+            style=discord.ButtonStyle.success,
+            custom_id=f"join_add_uv:{member_id}"
+        )
+        add_btn.callback=self.add_ultraviolet
+        dismiss_btn=discord.ui.Button(
+            label="Dismiss",
+            style=discord.ButtonStyle.secondary,
+            custom_id=f"join_dismiss_uv:{member_id}"
+        )
+        dismiss_btn.callback=self.dismiss
+        self.add_item(add_btn)
+        self.add_item(dismiss_btn)
+    def _disable_all(self):
+        for item in self.children:
+            item.disabled=True
+    async def add_ultraviolet(self,interaction:discord.Interaction):
+        if not has_role(interaction.user,mod_role_name):
+            await interaction.response.send_message(f"Only `{mod_role_name}` moderators can use this button.",ephemeral=True)
+            return
+        await interaction.response.defer()
+        try:
+            uid=str(self.member_id)
+            if uid not in users or not isinstance(users[uid],dict):
+                users[uid]={"roles":[]}
+            ensure_user_roles()
+            if member_role_name not in users[uid]["roles"]:
+                users[uid]["roles"].append(member_role_name)
+                save_users(users)
+            guild=interaction.guild or prism.get_guild(self.guild_id)
+            if guild is not None:
+                await sync_roles(guild)
+            self._disable_all()
+            await interaction.edit_original_response(
+                content=f"✅ {interaction.user.mention} added `{member_role_name}` to <@{self.member_id}> ({self.member_name}, `{self.member_id}`).",
+                view=self
+            )
+        except Exception as e:
+            await interaction.followup.send(f"Failed to add `{member_role_name}`: {e}",ephemeral=True)
+    async def dismiss(self,interaction:discord.Interaction):
+        if not has_role(interaction.user,mod_role_name):
+            await interaction.response.send_message(f"Only `{mod_role_name}` moderators can use this button.",ephemeral=True)
+            return
+        self._disable_all()
+        await interaction.response.edit_message(
+            content=f"❎ Dismissed by {interaction.user.mention} for <@{self.member_id}> ({self.member_name}, `{self.member_id}`).",
+            view=self
+        )
+
 @prism.event
 async def on_member_join(member:discord.Member):
     await sync_roles(member.guild)
     await update_nickname(member)
     await echo(f"Hi {member.mention}! Welcome to the Spectrum server! Type ~help for a list of commands. ",prism.get_channel(spectrum_channel_id))
+    if not member.bot and member.guild.id==spectrum_server_id:
+        try:
+            mod_channel=prism.get_channel(mod_channel_id)
+            if mod_channel is None:
+                mod_channel=await prism.fetch_channel(mod_channel_id)
+            mod_role=discord.utils.get(member.guild.roles,name=mod_role_name)
+            mod_ping=mod_role.mention if mod_role is not None else f"`@{mod_role_name}`"
+            view=JoinRoleView(member.id,str(member),member.guild.id)
+            await mod_channel.send(
+                f"{mod_ping} New member joined: {member.mention} ({member}, ID: `{member.id}`). "
+                f"Would you like to add `{member_role_name}` to them?\n"
+                f"*(Fallback command: `~role add {member_role_name} {member.id}`)*",
+                view=view
+            )
+        except Exception as e:
+            print(f"Failed to send mod join notification for {member.id}: {e}")
 @prism.event
 async def on_member_update(before:discord.Member,after:discord.Member):
     if before.nick!=after.nick:
