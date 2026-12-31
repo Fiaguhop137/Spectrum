@@ -343,6 +343,8 @@ async def update_nickname(member:discord.Member):
             save_users(users)
 def has_role(member,role_name):
     return any(role.name==role_name for role in member.roles)
+def has_numbered_role(member:discord.Member):
+    return any(role.name.isdigit() for role in member.roles)
 def resolve_role(role_identifier:str):
     clean_name=role_identifier.strip("<@&>")
     if clean_name in roles:
@@ -351,6 +353,8 @@ def resolve_role(role_identifier:str):
     for role_data in roles.values():
         if role_data.get("short")==lower_ident:
             return role_data.get("name")
+    if lower_ident=="uv":
+        return member_role_name
     return None
 def resolve_member(guild:discord.Guild,member_identifier:str):
     member_identifier=member_identifier.strip("<@!>")
@@ -1012,87 +1016,41 @@ async def on_message(message:discord.Message):
     await update_nickname(message.author)
     await run_cmd(cmd,args,message=message,is_slash=False)
     await update_nickname(message.author)
-class JoinRoleView(discord.ui.View):
-    def __init__(self,member_id:int,member_name:str,guild_id:int):
-        super().__init__(timeout=None)
-        self.member_id=member_id
-        self.member_name=member_name
-        self.guild_id=guild_id
-        add_btn=discord.ui.Button(
-            label=f"Add {member_role_name}",
-            style=discord.ButtonStyle.success,
-            custom_id=f"join_add_uv:{member_id}"
+alerted_new_members=set()
+async def notify_new_member_if_needed(member:discord.Member):
+    if member.bot or member.guild.id!=spectrum_server_id:
+        return
+    if has_numbered_role(member):
+        alerted_new_members.discard(member.id)
+        return
+    if member.id in alerted_new_members:
+        return
+    try:
+        mod_channel=prism.get_channel(mod_channel_id)
+        if mod_channel is None:
+            mod_channel=await prism.fetch_channel(mod_channel_id)
+        mod_role=discord.utils.get(member.guild.roles,name=mod_role_name)
+        mod_ping=mod_role.mention if mod_role is not None else f"`@{mod_role_name}`"
+        await mod_channel.send(
+            f"{mod_ping} {member.mention} ({member.name}) doesn't have a numbered role yet — "
+            f"run `~role add uv {member.name}` to add {member_role_name}?"
         )
-        add_btn.callback=self.add_ultraviolet
-        dismiss_btn=discord.ui.Button(
-            label="Dismiss",
-            style=discord.ButtonStyle.secondary,
-            custom_id=f"join_dismiss_uv:{member_id}"
-        )
-        dismiss_btn.callback=self.dismiss
-        self.add_item(add_btn)
-        self.add_item(dismiss_btn)
-    def _disable_all(self):
-        for item in self.children:
-            item.disabled=True
-    async def add_ultraviolet(self,interaction:discord.Interaction):
-        if not has_role(interaction.user,mod_role_name):
-            await interaction.response.send_message(f"Only `{mod_role_name}` moderators can use this button.",ephemeral=True)
-            return
-        await interaction.response.defer()
-        try:
-            uid=str(self.member_id)
-            if uid not in users or not isinstance(users[uid],dict):
-                users[uid]={"roles":[]}
-            ensure_user_roles()
-            if member_role_name not in users[uid]["roles"]:
-                users[uid]["roles"].append(member_role_name)
-                save_users(users)
-            guild=interaction.guild or prism.get_guild(self.guild_id)
-            if guild is not None:
-                await sync_roles(guild)
-            self._disable_all()
-            await interaction.edit_original_response(
-                content=f"✅ {interaction.user.mention} added `{member_role_name}` to <@{self.member_id}> ({self.member_name}, `{self.member_id}`).",
-                view=self
-            )
-        except Exception as e:
-            await interaction.followup.send(f"Failed to add `{member_role_name}`: {e}",ephemeral=True)
-    async def dismiss(self,interaction:discord.Interaction):
-        if not has_role(interaction.user,mod_role_name):
-            await interaction.response.send_message(f"Only `{mod_role_name}` moderators can use this button.",ephemeral=True)
-            return
-        self._disable_all()
-        await interaction.response.edit_message(
-            content=f"❎ Dismissed by {interaction.user.mention} for <@{self.member_id}> ({self.member_name}, `{self.member_id}`).",
-            view=self
-        )
+        alerted_new_members.add(member.id)
+    except Exception as e:
+        print(f"Failed to send mod new-member notification for {member.id}: {e}")
 
 @prism.event
 async def on_member_join(member:discord.Member):
     await sync_roles(member.guild)
     await update_nickname(member)
     await echo(f"Hi {member.mention}! Welcome to the Spectrum server! Type ~help for a list of commands. ",prism.get_channel(spectrum_channel_id))
-    if not member.bot and member.guild.id==spectrum_server_id:
-        try:
-            mod_channel=prism.get_channel(mod_channel_id)
-            if mod_channel is None:
-                mod_channel=await prism.fetch_channel(mod_channel_id)
-            mod_role=discord.utils.get(member.guild.roles,name=mod_role_name)
-            mod_ping=mod_role.mention if mod_role is not None else f"`@{mod_role_name}`"
-            view=JoinRoleView(member.id,str(member),member.guild.id)
-            await mod_channel.send(
-                f"{mod_ping} New member joined: {member.mention} ({member}, ID: `{member.id}`). "
-                f"Would you like to add `{member_role_name}` to them?\n"
-                f"*(Fallback command: `~role add {member_role_name} {member.id}`)*",
-                view=view
-            )
-        except Exception as e:
-            print(f"Failed to send mod join notification for {member.id}: {e}")
+    await notify_new_member_if_needed(member)
 @prism.event
 async def on_member_update(before:discord.Member,after:discord.Member):
     if before.nick!=after.nick:
         await update_nickname(after)
+    if before.roles!=after.roles:
+        await notify_new_member_if_needed(after)
 @prism.event
 async def on_ready():
     server=prism.get_guild(spectrum_server_id)
@@ -1105,6 +1063,7 @@ async def on_ready():
         print(f"Failed to sync slash commands: {e}")
     for user in server.members:
         await update_nickname(user)
+        await notify_new_member_if_needed(user)
     await echo("Prism has rebooted! Type ~help for a list of commands.",prism.get_channel(spectrum_channel_id))
 GUILD_OBJ=discord.Object(id=spectrum_server_id)
 async def run_slash(interaction:discord.Interaction,cmd:str,args:list):
