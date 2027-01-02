@@ -1,22 +1,98 @@
 {
-    "ultraviolet":{
-        "name":"ultraviolet",
-        "permissions":1791090520088257,
-        "short":"uv"
+    "ultraviolet": {
+        "name": "ultraviolet",
+        "permissions": [
+            "create_instant_invite",
+            "add_reactions",
+            "view_audit_log",
+            "stream",
+            "read_messages",
+            "send_messages",
+            "send_tts_messages",
+            "embed_links",
+            "attach_files",
+            "read_message_history",
+            "external_emojis",
+            "connect",
+            "speak",
+            "use_voice_activation",
+            "manage_expressions",
+            "use_application_commands",
+            "manage_threads",
+            "create_public_threads",
+            "create_private_threads",
+            "external_stickers",
+            "send_messages_in_threads",
+            "use_embedded_activities",
+            "use_soundboard",
+            "create_expressions",
+            "create_events",
+            "send_voice_messages",
+            "send_polls",
+            "use_external_apps"
+        ],
+        "short": "uv"
     },
-    "infrared":{
-        "name":"infrared",
-        "permissions":1791091056959169,
-        "short":"ir"
+    "infrared": {
+        "name": "infrared",
+        "permissions": [
+            "create_instant_invite",
+            "add_reactions",
+            "view_audit_log",
+            "stream",
+            "read_messages",
+            "send_messages",
+            "send_tts_messages",
+            "embed_links",
+            "attach_files",
+            "read_message_history",
+            "external_emojis",
+            "connect",
+            "speak",
+            "use_voice_activation",
+            "manage_webhooks",
+            "manage_expressions",
+            "use_application_commands",
+            "manage_threads",
+            "create_public_threads",
+            "create_private_threads",
+            "external_stickers",
+            "send_messages_in_threads",
+            "use_embedded_activities",
+            "use_soundboard",
+            "create_expressions",
+            "create_events",
+            "send_voice_messages",
+            "send_polls",
+            "use_external_apps"
+        ],
+        "short": "ir"
     },
-    "xray":{
-        "name":"xray",
-        "permissions":1118734262576,
-        "short":"xy"
+    "xray": {
+        "name": "xray",
+        "permissions": [
+            "manage_channels",
+            "manage_guild",
+            "priority_speaker",
+            "manage_messages",
+            "mention_everyone",
+            "mute_members",
+            "deafen_members",
+            "move_members",
+            "manage_nicknames",
+            "manage_roles",
+            "manage_webhooks",
+            "manage_expressions",
+            "manage_threads",
+            "moderate_members"
+        ],
+        "short": "xy"
     },
-    "radio":{
-        "name":"radio",
-        "permissions":8,
-        "short":"rd"
+    "radio": {
+        "name": "radio",
+        "permissions": [
+            "administrator"
+        ],
+        "short": "rd"
     }
 }
