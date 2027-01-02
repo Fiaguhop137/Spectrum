@@ -248,7 +248,24 @@ def generate_flag(code:str,username:str)->str:
     svg+='</svg>\n'
     return svg
 async def echo(message,channel:discord.TextChannel):return await channel.send(message)
-def role_permissions(role_data):return discord.Permissions(role_data.get("permissions",0))
+def compile_permissions(perms_value)->discord.Permissions:
+    if isinstance(perms_value,int):
+        return discord.Permissions(perms_value)
+    if isinstance(perms_value,list):
+        perms=discord.Permissions.none()
+        valid_flags=set(discord.Permissions.VALID_FLAGS)
+        for name in perms_value:
+            if name in valid_flags or hasattr(discord.Permissions,name):
+                try:
+                    setattr(perms,name,True)
+                except (AttributeError,TypeError):
+                    print(f"Warning: skipping invalid permission flag `{name}`")
+            else:
+                print(f"Warning: skipping unknown permission flag `{name}`")
+        return perms
+    print(f"Warning: unexpected permissions value {perms_value!r}, defaulting to none")
+    return discord.Permissions.none()
+def role_permissions(role_data):return compile_permissions(role_data.get("permissions",[]))
 async def sync_roles(server:discord.Guild):
     ensure_user_roles()
     numbered_roles={}
